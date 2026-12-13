@@ -63,8 +63,49 @@ struct ScreenStyle: Codable, Equatable {
     var shadow: Double = 0.6
     /// The part of the recording to show (normalised, top-left origin). nil = everything.
     var crop: CGRect?
-    /// A thin translucent white line around the recording. 0 (or nil) = none, 1 = strongest.
+    /// Older projects: a thin translucent white line inside the recording's edge.
+    /// 0 (or nil) = none, 1 = strongest. Only used when `outlineWidth` is nil.
     var border: Double?
+    /// Outline thickness in pixels at 1080p. 0 = none. nil = use the older `border` value.
+    var outlineWidth: Double?
+    /// Outline colour (its alpha is ignored; see `outlineOpacity`). nil = white.
+    var outlineColor: RGBA?
+    /// 0...1. nil = 0.85.
+    var outlineOpacity: Double?
+    /// true = drawn just inside the recording's edge; false / nil = around the outside.
+    var outlineInside: Bool?
+
+    struct Outline: Equatable {
+        var width: Double
+        var color: RGBA
+        var opacity: Double
+        var inside: Bool
+    }
+
+    /// The outline to draw, or nil for none. Projects saved before the outline options keep
+    /// exactly the look they had.
+    var outline: Outline? {
+        if let width = outlineWidth {
+            guard width > 0.05 else { return nil }
+            return Outline(width: min(width, 40), color: outlineColor ?? RGBA(r: 1, g: 1, b: 1),
+                           opacity: min(max(outlineOpacity ?? 0.85, 0), 1), inside: outlineInside ?? false)
+        }
+        guard let b = border, b > 0.01 else { return nil }
+        let s = min(b, 1)
+        return Outline(width: 1 + 1.5 * s, color: RGBA(r: 1, g: 1, b: 1), opacity: 0.12 + 0.55 * s, inside: true)
+    }
+
+    /// Switches a project from the older single "outline strength" to the full options,
+    /// keeping what it looked like.
+    mutating func adoptOutlineOptions() {
+        guard outlineWidth == nil else { return }
+        if let o = outline {
+            outlineWidth = o.width; outlineOpacity = o.opacity; outlineInside = o.inside
+        } else {
+            outlineWidth = 0
+        }
+        border = nil
+    }
 }
 
 enum CameraShape: String, Codable, CaseIterable, Identifiable {

@@ -124,3 +124,53 @@ enum VoiceCleaner {
         }
     }
 }
+
+/// Voice clean-up is always on. This makes the cleaned copy of a project's microphone
+/// recording once, in the background, and is shared by the editor, the exporter and the
+/// command-line tools so the work is never done twice at the same time.
+actor VoiceCleanup {
+    static let shared = VoiceCleanup()
+    static let fileName = "mic-clean.m4a"
+
+    private var running: [String: Task<String?, Never>] = [:]
+    /// Recordings that couldn't be cleaned this session, with the reason, so an export
+    /// doesn't retry (and wait) every time. They fall back to the original microphone audio.
+    private var failed: [String: String] = [:]
+
+    static func isReady(_ ref: ProjectRef) -> Bool {
+        ref.project.micFile != nil && FileManager.default.fileExists(atPath: ref.url(fileName).path)
+    }
+
+    /// Makes sure the cleaned copy exists, waiting if it is being made.
+    /// Returns nil when it is ready (or there is no microphone), else why it couldn't be made.
+    @discardableResult
+    func ensure(_ ref: ProjectRef) async -> String? {
+        guard let mic = ref.project.micFile else { return nil }
+        let clean = ref.url(Self.fileName)
+        let key = clean.path
+        if FileManager.default.fileExists(atPath: key) { return nil }
+        if let reason = failed[key] { return reason }
+        if let task = running[key] { return await task.value }
+        let input = ref.url(mic)
+        let task = Task.detached(priority: .userInitiated) { () -> String? in
+            // Write next to the final file, then move it into place, so a half-written copy
+            // (app quit, disk full) is never picked up as the cleaned voice.
+            let partial = clean.deletingLastPathComponent().appendingPathComponent("mic-clean.partial.m4a")
+            do {
+                try? FileManager.default.removeItem(at: partial)
+                try VoiceCleaner.clean(input: input, output: partial)
+                try? FileManager.default.removeItem(at: clean)
+                try FileManager.default.moveItem(at: partial, to: clean)
+                return nil
+            } catch {
+                try? FileManager.default.removeItem(at: partial)
+                return error.localizedDescription
+            }
+        }
+        running[key] = task
+        let reason = await task.value
+        running[key] = nil
+        if let reason { failed[key] = reason }
+        return reason
+    }
+}

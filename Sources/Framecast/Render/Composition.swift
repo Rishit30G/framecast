@@ -92,9 +92,10 @@ enum CompositionBuilder {
         }
         var micID: CMPersistentTrackID?
         if let file = project.micFile {
-            // The cleaned-up copy has exactly the same timing as the original.
-            let clean = ref.url("mic-clean.m4a")
-            let useClean = project.audio.voiceCleanup == true && FileManager.default.fileExists(atPath: clean.path)
+            // Voice clean-up is always on: use the cleaned copy whenever it has been made.
+            // It has exactly the same timing as the original.
+            let clean = ref.url(VoiceCleanup.fileName)
+            let useClean = FileManager.default.fileExists(atPath: clean.path)
             micID = await addAudio(file: useClean ? clean : ref.url(file), offset: project.micOffset)
         }
 

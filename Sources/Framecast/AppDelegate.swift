@@ -47,6 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             showRecorder()
         }
         NSApp.activate(ignoringOtherApps: true)
+        // Let people know when a newer version is on GitHub (at most once a day, never mid-recording).
+        UpdateChecker.shared.checkInBackground { [weak self] in self?.recorder.state == .idle }
 
         // Test hook: `FC_TEST=pill` shows the recording controls without recording.
         if ProcessInfo.processInfo.environment["FC_TEST"] == "pill" { showPill() }
@@ -233,8 +235,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
               let entry = editors[id] else { return }
         entry.model.close()
         editors[id] = nil
-        // Give the folder in Finder the recording's name too.
-        ProjectStore.renameFolder(entry.model.ref)
+        // Give the folder in Finder the recording's name too. Not while the voice is still
+        // being cleaned in the background (it writes into this folder); next time instead.
+        if !entry.model.isCleaningVoice { ProjectStore.renameFolder(entry.model.ref) }
         library.reload()
         // Back to the recorder once the last editor is closed.
         if editors.isEmpty { DispatchQueue.main.async { [weak self] in self?.showRecorder() } }
@@ -331,10 +334,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         statusItem = item
     }
 
+    @objc private func checkForUpdates() { UpdateChecker.shared.checkNow() }
+
     private func statusMenu() -> NSMenu {
         let menu = NSMenu()
         menu.addItem(withTitle: "New Recording", action: #selector(showRecorder), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Open Recordings Folder", action: #selector(openFolder), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Framecast", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         return menu
@@ -352,6 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Framecast", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Framecast", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit Framecast", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

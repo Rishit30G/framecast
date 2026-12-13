@@ -44,6 +44,8 @@ final class EditorModel: ObservableObject {
     /// Flips briefly after the name is saved, so the field can show a tick.
     @Published var nameSaved = false
     @Published var isCleaningVoice = false
+    /// Set when the always-on voice clean-up couldn't be applied to this recording.
+    @Published var cleanupError: String?
     /// Loudness outlines of audio files, keyed by file, for the trimmer.
     @Published var waveforms: [String: [Float]] = [:]
     /// Loudness of the recording's own sound (your voice, else system audio) for the timeline.
@@ -63,6 +65,15 @@ final class EditorModel: ObservableObject {
     @Published var isRecordingVoice = false
     @Published var voiceError: String?
     @Published var exportPhase: ExportPhase = .idle
+    /// How fast the preview plays (1×–2×). Preview only: never saved, never in the export.
+    @Published var previewRate: Float = 1 {
+        didSet { applyPreviewRate() }
+    }
+    static let previewRates: [Float] = [1, 1.25, 1.5, 1.75, 2]
+    /// When the running export started, for the time-left estimate.
+    @Published var exportStarted: Date?
+    /// A short note shown above the progress bar (e.g. while the voice is being cleaned).
+    @Published var exportNote: String?
 
     private var built: BuiltComposition?
     private var timeObserver: Any?
@@ -132,6 +143,8 @@ final class EditorModel: ObservableObject {
             case 24 where command: self.timelineZoom = min(self.timelineZoom * 1.5, 40)   // ⌘+
             case 27 where command: self.timelineZoom = max(self.timelineZoom / 1.5, 1)    // ⌘−
             case 29 where command: self.timelineZoom = 1                  // ⌘0
+            case 47 where shift: self.stepPreviewRate(up: true)           // >  faster preview
+            case 43 where shift: self.stepPreviewRate(up: false)          // <  slower preview
             case 53: self.clearSelection()                                // Esc
             default: return event
             }
@@ -140,6 +153,9 @@ final class EditorModel: ObservableObject {
         Task {
             await migrateMusic()
             await rebuild()
+            ensureVoiceCleanup()
+            // Test hook: `FC_TEST=speed` plays the preview at 2× straight away.
+            if ProcessInfo.processInfo.environment["FC_TEST"] == "speed" { previewRate = 2; play() }
             watchFile()
             loadVoicePeaks()
             await loadThumbnails()
@@ -369,6 +385,7 @@ final class EditorModel: ObservableObject {
             item.audioMix = CompositionBuilder.audioMix(built, audio: project.audio, clips: project.audioClips ?? [])
             player.replaceCurrentItem(with: item)
             seek(currentTime)
+            applyPreviewRate()   // a fresh item must keep the chosen preview speed
             objectWillChange.send()
         } catch {
             loadError = error.localizedDescription
@@ -419,8 +436,23 @@ final class EditorModel: ObservableObject {
 
     func play() {
         if currentTime >= duration - 0.05 { seek(0) }
-        player.play()
         isPlaying = true
+        player.playImmediately(atRate: effectiveRate)
+    }
+
+    /// Voiceovers are always recorded against normal-speed playback.
+    private var effectiveRate: Float { isRecordingVoice ? 1 : previewRate }
+
+    private func applyPreviewRate() {
+        player.defaultRate = effectiveRate
+        if isPlaying { player.rate = effectiveRate }
+    }
+
+    /// Steps the preview speed up or down through the menu's choices.
+    func stepPreviewRate(up: Bool) {
+        let rates = Self.previewRates
+        let i = rates.firstIndex(where: { abs($0 - previewRate) < 0.01 }) ?? 0
+        previewRate = rates[min(max(i + (up ? 1 : -1), 0), rates.count - 1)]
     }
 
     func pause() {
@@ -803,28 +835,25 @@ final class EditorModel: ObservableObject {
 
     // MARK: Voice clean-up
 
-    /// Turns noise reduction for the microphone on or off. The first time it is switched
-    /// on, a cleaned copy of the recording is made; after that the switch is instant.
-    func setVoiceCleanup(_ on: Bool) {
-        guard let mic = project.micFile else { return }
-        guard on else { project.audio.voiceCleanup = false; return }
-        let clean = ref.url("mic-clean.m4a")
-        if FileManager.default.fileExists(atPath: clean.path) { project.audio.voiceCleanup = true; return }
-        guard !isCleaningVoice else { return }
+    /// Voice clean-up is always on. Makes the cleaned copy of the microphone recording in
+    /// the background (once per recording), then switches the preview over to it.
+    func ensureVoiceCleanup() {
+        guard project.micFile != nil, !VoiceCleanup.isReady(ref), !isCleaningVoice else { return }
         isCleaningVoice = true
-        voiceError = nil
-        let input = ref.url(mic)
-        Task.detached {
-            var failure: String?
-            do { try VoiceCleaner.clean(input: input, output: clean) }
-            catch {
-                try? FileManager.default.removeItem(at: clean)
-                failure = error.localizedDescription
+        cleanupError = nil
+        let ref = self.ref
+        Task {
+            let failure = await VoiceCleanup.shared.ensure(ref)
+            isCleaningVoice = false
+            if let failure {
+                cleanupError = "Voice clean-up couldn't be applied, so the original microphone audio is used. (\(failure))"
+                return
             }
-            let message = failure
-            await MainActor.run {
-                self.isCleaningVoice = false
-                if let message { self.voiceError = message } else { self.project.audio.voiceCleanup = true }
+            if project.audio.voiceCleanup != true {
+                project.audio.voiceCleanup = true          // triggers a preview rebuild
+            } else {
+                rebuildTask?.cancel()
+                rebuildTask = Task { await rebuild() }
             }
         }
     }
@@ -1033,13 +1062,30 @@ final class EditorModel: ObservableObject {
         panel.allowedContentTypes = [.mpeg4Movie]
         panel.nameFieldStringValue = "\(project.name) \(resolution.rawValue).mp4"
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        // Warn (don't block) when the disk might be too small: most recordings come out far
+        // smaller than the worst case, and running out part-way is handled cleanly anyway.
+        let worst = Exporter.worstCaseSize(project: project, resolution: resolution, fps: fps)
+        if let free = Exporter.freeSpace(at: url.deletingLastPathComponent()), free < worst {
+            let alert = NSAlert()
+            alert.messageText = "This disk is running low on space"
+            alert.informativeText = "This export could need up to \(ByteCountFormatter.string(fromByteCount: worst, countStyle: .file)) (usually much less), and \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file)) is free. If it runs out, the export stops and nothing is left behind."
+            alert.addButton(withTitle: "Export Anyway")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
         pause()
         exportPhase = .running(0)
+        exportStarted = nil      // set once rendering starts, after any voice clean-up
+        exportNote = isCleaningVoice || (project.micFile != nil && !VoiceCleanup.isReady(ref))
+            ? "Cleaning up the voice first…" : nil
         let exporter = Exporter()
         self.exporter = exporter
         let ref = self.ref
         Task {
             do {
+                await VoiceCleanup.shared.ensure(ref)
+                exportNote = nil
+                exportStarted = Date()
                 try await exporter.export(ref: ref, to: url, resolution: resolution, fps: fps) { [weak self] p in
                     Task { @MainActor in
                         if case .running = self?.exportPhase { self?.exportPhase = .running(p) }

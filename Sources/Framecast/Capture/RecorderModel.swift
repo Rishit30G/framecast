@@ -388,6 +388,8 @@ final class RecorderModel: ObservableObject {
         PresetStore.shared.defaultPreset?.apply(to: &project)
         let ref = ProjectRef(project: project, folder: folder)
         ProjectStore.save(ref)
+        // Voice clean-up is always on: start making the cleaned copy straight away.
+        if project.micFile != nil { Task { await VoiceCleanup.shared.ensure(ref) } }
         state = .idle
         onFinished?(ref)
     }

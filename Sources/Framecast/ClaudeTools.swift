@@ -182,9 +182,13 @@ enum ClaudeTools {
                 "aspect": p.aspect.rawValue,
                 "background": p.background.mode == .preset ? p.background.presetID : p.background.mode.rawValue,
                 "padding": p.screen.padding, "corners": p.screen.cornerRadius, "shadow": p.screen.shadow,
+                "outline": p.screen.outline.map { o -> [String: Any] in
+                    ["width": round2(o.width), "opacity": round2(o.opacity), "inside": o.inside,
+                     "color": String(format: "#%02x%02x%02x", Int(o.color.r * 255), Int(o.color.g * 255), Int(o.color.b * 255))]
+                } ?? "none",
                 "autoZoom": p.zoomStyle.enabled, "autoZoomScale": p.zoomStyle.scale,
                 "captionsShown": p.captionStyle.visible && !p.captions.isEmpty,
-                "voiceCleanup": p.audio.voiceCleanup == true,
+                "voiceCleanup": p.micFile != nil,
             ] as [String: Any],
             "placed": [
                 "zooms": (p.manualZooms ?? []).count, "cameraSections": (p.cameraSections ?? []).count,
@@ -332,17 +336,13 @@ enum ClaudeTools {
                 if let s = num(op, "size") { p.captionStyle.scale = min(max(s, 0.5), 2.5) }
                 log.append("captions on (\(p.captions.count) lines)")
             case "cleanAudio":
-                guard let mic = p.micFile else { log.append("cleanAudio: skipped, there is no microphone track"); continue }
-                if op["on"] as? Bool == false { p.audio.voiceCleanup = false; log.append("voice clean-up off"); continue }
-                let clean = ref.url("mic-clean.m4a")
-                if !FileManager.default.fileExists(atPath: clean.path) {
-                    do { try VoiceCleaner.clean(input: ref.url(mic), output: clean) } catch {
-                        try? FileManager.default.removeItem(at: clean)
-                        log.append("cleanAudio: failed (\(error.localizedDescription))"); continue
-                    }
+                // Voice clean-up is always on; this just makes sure the cleaned copy exists.
+                guard p.micFile != nil else { log.append("cleanAudio: skipped, there is no microphone track"); continue }
+                if let failure = await VoiceCleanup.shared.ensure(ref) {
+                    log.append("cleanAudio: failed (\(failure)); the original microphone audio is used"); continue
                 }
                 p.audio.voiceCleanup = true
-                log.append("voice clean-up on")
+                log.append(op["on"] as? Bool == false ? "voice clean-up is always on and can't be turned off" : "voice clean-up on")
             case "animation":
                 var clips = p.timeline
                 guard !clips.isEmpty else { continue }
@@ -371,7 +371,20 @@ enum ClaudeTools {
                 if let v = num(op, "padding") { p.screen.padding = min(max(v, 0), 0.3) }
                 if let v = num(op, "corners") { p.screen.cornerRadius = min(max(v, 0), 80) }
                 if let v = num(op, "shadow") { p.screen.shadow = min(max(v, 0), 1) }
-                if let v = num(op, "outline") { p.screen.border = min(max(v, 0), 1) }
+                // "outline" 0-1 is the simple form (0 = none, 1 = bold); the rest fine-tune it.
+                if let v = num(op, "outline") {
+                    p.screen.adoptOutlineOptions()
+                    p.screen.outlineWidth = v <= 0.01 ? 0 : 1 + 7 * min(v, 1)
+                    // The simple form uses the default look; the options below can refine it.
+                    p.screen.outlineOpacity = 0.85
+                    p.screen.outlineInside = false
+                }
+                if let v = num(op, "outlineWidth") { p.screen.adoptOutlineOptions(); p.screen.outlineWidth = min(max(v, 0), 40) }
+                if let v = num(op, "outlineOpacity") { p.screen.adoptOutlineOptions(); p.screen.outlineOpacity = min(max(v, 0.05), 1) }
+                if let c = op["outlineColor"] as? String, c.hasPrefix("#"), let hex = UInt32(c.dropFirst(), radix: 16) {
+                    p.screen.adoptOutlineOptions(); p.screen.outlineColor = RGBA(hex: hex)
+                }
+                if let v = op["outlineInside"] as? Bool { p.screen.adoptOutlineOptions(); p.screen.outlineInside = v }
                 if let v = num(op, "backgroundBlur") { p.background.blur = min(max(v, 0), 1) }
                 if let v = op["cameraVisible"] as? Bool { p.camera.visible = v }
                 if let v = num(op, "cameraSize") { p.camera.size = min(max(v, 0.08), 0.6) }

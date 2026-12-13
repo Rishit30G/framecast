@@ -60,9 +60,9 @@ The file is `{"edits": [ ... ]}`. Cuts and speed changes are applied first, what
 | `highlight` | `from`, `to`, `x`, `y`, `w`, `h` | marker-pen tint over an area |
 | `spotlight` | `from`, `to`, `x`, `y`, `w`, `h` | darken everything except an area |
 | `captions` | `on`, `size` | show captions (made from the speech) or hide them |
-| `cleanAudio` | `on` | remove background noise from the voice and even out its volume |
+| `cleanAudio` | (none) | voice clean-up (noise removal, even volume) is always on; this only makes sure the cleaned copy exists. It can't be turned off |
 | `animation` | `clip` (`first`, `last`, `all`, or `index` with `index: n`, counting kept clips from 0), `entry`, `exit` (a name, or `none` to remove) | `fade`, `rise`, `slideLeft`, `slideRight`, `slideUp`, `slideDown`, `zoomIn`, `zoomOut`, `blur`, `pop` |
-| `look` | `aspect` (`Auto`, `16:9`, `4:3`, `1:1`, `9:16`), `background` (`none`, a macOS wallpaper name from `wallpapers` in `--info` such as `Sonoma Horizon`, or a colour as `#rrggbb`), `padding` (0-0.3), `corners`, `shadow` (0-1), `outline` (0-1, thin white line around the recording), `backgroundBlur` (0-1), `cameraVisible`, `cameraSize`, `showShortcuts` | the overall look |
+| `look` | `aspect` (`Auto`, `16:9`, `4:3`, `1:1`, `9:16`), `background` (`none`, a macOS wallpaper name from `wallpapers` in `--info` such as `Sonoma Horizon`, or a colour as `#rrggbb`), `padding` (0-0.3), `corners`, `shadow` (0-1), `outline` (0-1: 0 none, 1 bold), `outlineWidth` (px at 1080p, 0-40), `outlineColor` (`#rrggbb`), `outlineOpacity` (0-1), `outlineInside` (true/false; default draws around the outside), `backgroundBlur` (0-1), `cameraVisible`, `cameraSize`, `showShortcuts` | the overall look |
 | `reset` | `what` (`all`, `cuts`, `zooms`, `overlays`, `camera`, `captions`) | clear earlier edits |
 
 Example:

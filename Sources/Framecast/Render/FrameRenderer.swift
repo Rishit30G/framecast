@@ -43,6 +43,7 @@ struct RenderState {
             screen.cornerRadius = 0
             screen.shadow = 0
             screen.border = 0
+            screen.outlineWidth = 0
         }
         self.screenTrackID = screenTrackID
         self.cameraTrackID = cameraTrackID
@@ -109,14 +110,28 @@ final class FrameRenderer {
             let placed = place(source, in: screenRect)
             image = clip(placed, to: screenRect, radius: screenRadius, over: image)
         }
-        // A hairline of translucent white just inside the recording's edge.
-        if let strength = state.screen.border, strength > 0.01 {
-            let a = CGFloat(0.12 + 0.55 * min(strength, 1))
-            let width = max((1 + 1.5 * CGFloat(min(strength, 1))) * unit, 1)
-            let outer = roundedRect(screenRect, radius: screenRadius, color: CIColor(red: a, green: a, blue: a, alpha: a))
-            let inner = roundedRect(screenRect.insetBy(dx: width, dy: width), radius: max(screenRadius - width, 0), color: .white)
-            image = outer.applyingFilter("CISourceOutCompositing", parameters: [kCIInputBackgroundImageKey: inner])
-                .composited(over: image)
+        // The outline: a ring around the recording (or just inside its edge) that follows its
+        // rounded corners, in any colour, thickness and opacity.
+        if let outline = state.screen.outline {
+            let width = max(CGFloat(outline.width) * unit, 1)
+            let outerRect = outline.inside ? screenRect : screenRect.insetBy(dx: -width, dy: -width)
+            let outerRadius = outline.inside ? screenRadius : screenRadius + width
+            let innerRect = outline.inside ? screenRect.insetBy(dx: width, dy: width) : screenRect
+            let innerRadius = outline.inside ? max(screenRadius - width, 0) : screenRadius
+            let c = outline.color
+            let outer = roundedRect(outerRect, radius: outerRadius,
+                                    color: CIColor(red: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1))
+            let inner = roundedRect(innerRect, radius: innerRadius, color: .white)
+            var ring = outer.applyingFilter("CISourceOutCompositing", parameters: [kCIInputBackgroundImageKey: inner])
+            if outline.opacity < 0.999 {
+                ring = ring.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x: CGFloat(outline.opacity), y: 0, z: 0, w: 0),
+                    "inputGVector": CIVector(x: 0, y: CGFloat(outline.opacity), z: 0, w: 0),
+                    "inputBVector": CIVector(x: 0, y: 0, z: CGFloat(outline.opacity), w: 0),
+                    "inputAVector": CIVector(x: 0, y: 0, z: 0, w: CGFloat(outline.opacity)),
+                ])
+            }
+            image = ring.composited(over: image)
         }
 
         var cameraRect: CGRect?
@@ -619,7 +634,9 @@ final class RenderInstruction: NSObject, AVVideoCompositionInstructionProtocol {
 }
 
 final class FrameCompositor: NSObject, AVVideoCompositing {
-    private let queue = DispatchQueue(label: "framecast.compositor")
+    // Concurrent: AVFoundation asks for several frames ahead, and rendering them side by side
+    // keeps the GPU and encoder busy. The renderer's caches are lock-protected.
+    private let queue = DispatchQueue(label: "framecast.compositor", qos: .userInitiated, attributes: .concurrent)
     private static let attributes: [String: Any] = [
         kCVPixelBufferPixelFormatTypeKey as String: [kCVPixelFormatType_32BGRA],
         kCVPixelBufferMetalCompatibilityKey as String: true,
@@ -630,7 +647,9 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
-        queue.async {
+        // Each frame makes several large temporary images; drain them per frame so a long
+        // export doesn't steadily grow in memory.
+        queue.async { autoreleasepool {
             guard let instruction = request.videoCompositionInstruction as? RenderInstruction,
                   let output = request.renderContext.newPixelBuffer() else {
                 request.finish(with: NSError(domain: "Framecast", code: 1))
@@ -642,7 +661,7 @@ final class FrameCompositor: NSObject, AVVideoCompositing {
             FrameRenderer.shared.render(screen: screen, camera: camera, time: request.compositionTime.seconds,
                                         state: state, to: output)
             request.finish(withComposedVideoFrame: output)
-        }
+        } }
     }
 
     func cancelAllPendingVideoCompositionRequests() {}

@@ -3,7 +3,14 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-swift build -c release 2>&1 | grep -v "warning:" | grep -v "^ *|" | grep -v "^ *\`-" | grep -v "^$" || true
+LOG="$(mktemp -t framecast-build)"
+if ! swift build -c release >"$LOG" 2>&1; then
+    # Show the errors; without this check an old binary from a previous build was packaged.
+    grep -E "error:" -A3 "$LOG" || tail -40 "$LOG"
+    rm -f "$LOG"
+    echo "Build failed"; exit 1
+fi
+rm -f "$LOG"
 BIN="$(swift build -c release --show-bin-path)/Framecast"
 [ -x "$BIN" ] || { echo "Build failed"; exit 1; }
 

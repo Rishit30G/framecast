@@ -82,6 +82,13 @@ enum CaptionGenerator {
         guard let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
               recognizer.isAvailable else { throw CaptionError.unavailable }
 
+        // Results for a long recording arrive many times a second; handle them off the main
+        // thread so the editor stays responsive while captions are generated. Serial, so the
+        // collected words are only touched by one callback at a time.
+        let callbacks = OperationQueue()
+        callbacks.maxConcurrentOperationCount = 1
+        callbacks.qualityOfService = .userInitiated
+        recognizer.queue = callbacks
         let request = SFSpeechURLRecognitionRequest(url: audioURL)
         request.shouldReportPartialResults = true
         request.addsPunctuation = true

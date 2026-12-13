@@ -88,7 +88,7 @@ Everything runs on your Mac. No account, no uploads, no watermark, no time limit
 - Music and sound effects on their own lanes; pick the exact part of a song
 - Volume, fade in and fade out
 - Record a voiceover over the video
-- Voice clean-up (Apple's on-device sound isolation)
+- Voice clean-up, always on (Apple's on-device sound isolation)
 
 **Look and export**
 - Presets: save a look and use it for every new recording
@@ -133,6 +133,10 @@ The skill lives in [`Resources/skill`](Resources/skill) and is installed to `~/.
 5. Press <kbd>⌥⌘R</kbd> from any app to start recording.
 
 **Requirements:** macOS 14 Sonoma or later on Apple silicon. On macOS 14 and 15, captions need Dictation turned on in System Settings.
+
+### Updating
+
+Framecast checks GitHub once a day and tells you when a new version is out. You can also choose **Framecast › Check for Updates…** at any time. To update, download the new **Framecast.dmg**, open it and drag **Framecast** into **Applications**, replacing the old copy. Your recordings, presets and style are kept. Until releases are notarized, macOS may ask again for screen, camera and microphone access after an update.
 
 ## Build from source
 

@@ -413,6 +413,36 @@ struct EditorTimeline: View {
 
     // MARK: Toolbar
 
+    /// Plays the preview faster without changing the video itself.
+    private var previewSpeedMenu: some View {
+        Menu {
+            Picker("Preview speed", selection: $model.previewRate) {
+                ForEach(EditorModel.previewRates, id: \.self) { rate in
+                    Text(rateLabel(rate)).tag(rate)
+                }
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Text("Changes playback here only — the exported video is not affected.")
+        } label: {
+            Text(rateLabel(model.previewRate))
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(model.previewRate == 1 ? Color.secondary : Color.brand)
+                .padding(.horizontal, 7)
+                .frame(height: 22)
+                .background(.quaternary, in: Capsule())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(model.isRecordingVoice)
+        .help("Preview speed — how fast the video plays while you watch it here (⇧. faster, ⇧, slower). Doesn't change the export.")
+    }
+
+    private func rateLabel(_ rate: Float) -> String {
+        rate == rate.rounded() ? "\(Int(rate))×" : String(format: "%g×", rate)
+    }
+
     private var toolbar: some View {
         HStack(spacing: 6) {
             Button { model.togglePlay() } label: {
@@ -427,6 +457,7 @@ struct EditorTimeline: View {
                 .font(.system(size: 12, weight: .medium).monospacedDigit())
                 .foregroundStyle(.secondary)
                 .padding(.leading, 4)
+            previewSpeedMenu
             Spacer()
             if model.clips.count > 1 || abs(model.duration - model.project.duration) > 0.05 {
                 Button("Restore Full Video") { model.resetEdits() }
@@ -1116,9 +1147,11 @@ struct ExportProgressView: View {
         VStack(spacing: 16) {
             switch model.exportPhase {
             case .running(let p):
-                Text("Exporting…").font(.headline)
+                Text(model.exportNote ?? "Exporting…").font(.headline)
                 ProgressView(value: p).frame(width: 260)
-                Text("\(Int(p * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(progressDetail(p)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text("You can keep using your Mac. The export keeps running in the background.")
+                    .font(.caption2).foregroundStyle(.tertiary).multilineTextAlignment(.center)
                 Button("Cancel") { model.cancelExport() }
             case .done(let url):
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 38)).foregroundStyle(.green)
@@ -1143,5 +1176,15 @@ struct ExportProgressView: View {
         }
         .padding(28)
         .frame(width: 340)
+    }
+
+    private func progressDetail(_ p: Double) -> String {
+        let percent = "\(Int(p * 100))%"
+        if p >= 0.999 { return "Finishing up…" }   // writing the file's index
+        guard p > 0.03, let started = model.exportStarted else { return percent }
+        let left = Date().timeIntervalSince(started) * (1 - p) / p
+        if left < 60 { return "\(percent) · less than a minute left" }
+        let minutes = Int((left / 60).rounded())
+        return "\(percent) · about \(minutes) minute\(minutes == 1 ? "" : "s") left"
     }
 }

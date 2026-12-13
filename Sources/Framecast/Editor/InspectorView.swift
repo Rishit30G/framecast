@@ -198,15 +198,88 @@ struct InspectorView: View {
 
     // MARK: Screen
 
+    private static let outlineSwatches: [(String, RGBA)] = [
+        ("White", RGBA(r: 1, g: 1, b: 1)),
+        ("Black", RGBA(r: 0, g: 0, b: 0)),
+        ("Purple", RGBA(r: 0.43, g: 0.37, b: 0.96)),
+        ("Blue", RGBA(r: 0.2, g: 0.52, b: 1)),
+        ("Orange", RGBA(r: 1, g: 0.55, b: 0.15)),
+    ]
+
+    private func outlineBinding<T>(_ get: @escaping (ScreenStyle.Outline) -> T, _ set: @escaping (inout ScreenStyle, T) -> Void) -> Binding<T> {
+        Binding(
+            get: { get(model.project.screen.outline ?? ScreenStyle.Outline(width: 0, color: RGBA(r: 1, g: 1, b: 1), opacity: 0.85, inside: false)) },
+            set: { value in
+                model.project.screen.adoptOutlineOptions()
+                set(&model.project.screen, value)
+            })
+    }
+
+    private var outlineSection: some View {
+        Section("Outline") {
+            if model.project.background.mode == .none {
+                Text("Pick a background to add an outline. With no background the recording fills the whole video.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                let outline = model.project.screen.outline
+                HStack(spacing: 10) {
+                    Text("Thickness").font(.callout).frame(width: 78, alignment: .leading)
+                    Slider(value: outlineBinding({ $0.width }, { $0.outlineWidth = $1 < 0.3 ? 0 : $1 }), in: 0...16)
+                        .controlSize(.small)
+                    Text(outline.map { String(format: "%.0f px", max($0.width, 1)) } ?? "Off")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
+                }
+                if let outline {
+                    HStack(spacing: 10) {
+                        Text("Opacity").font(.callout).frame(width: 78, alignment: .leading)
+                        Slider(value: outlineBinding({ $0.opacity }, { $0.outlineOpacity = $1 }), in: 0.1...1).controlSize(.small)
+                        Text("\(Int((outline.opacity * 100).rounded()))%")
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 38, alignment: .trailing)
+                    }
+                    HStack(spacing: 8) {
+                        Text("Colour").font(.callout).frame(width: 78, alignment: .leading)
+                        ForEach(Self.outlineSwatches, id: \.0) { name, rgba in
+                            let selected = abs(outline.color.r - rgba.r) < 0.01 && abs(outline.color.g - rgba.g) < 0.01
+                                && abs(outline.color.b - rgba.b) < 0.01
+                            Button {
+                                model.project.screen.adoptOutlineOptions()
+                                model.project.screen.outlineColor = rgba
+                            } label: {
+                                Circle().fill(Color(cgColor: rgba.cgColor))
+                                    .frame(width: 18, height: 18)
+                                    .overlay { Circle().strokeBorder(selected ? Color.brand : Color.primary.opacity(0.25), lineWidth: selected ? 2.5 : 1) }
+                            }
+                            .buttonStyle(.plain)
+                            .help(name)
+                        }
+                        ColorPicker("", selection: colorBinding(
+                            get: { model.project.screen.outline?.color ?? RGBA(r: 1, g: 1, b: 1) },
+                            set: { model.project.screen.adoptOutlineOptions(); model.project.screen.outlineColor = $0 }),
+                                    supportsOpacity: false)
+                            .labelsHidden()
+                            .help("Any colour")
+                    }
+                    Picker("Placement", selection: outlineBinding({ $0.inside }, { $0.outlineInside = $1 })) {
+                        Text("Outside").tag(false)
+                        Text("Inside").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+                Text(outline == nil ? "A line around your recording that makes it stand out from the background."
+                     : "Outside draws the line around the recording; Inside draws it over the recording's edge.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     private var screenTab: some View {
         Group {
             Section("Screen recording") {
                 SliderRow(title: "Padding", value: $model.project.screen.padding, range: 0...0.2)
                 SliderRow(title: "Corners", value: $model.project.screen.cornerRadius, range: 0...60)
                 SliderRow(title: "Shadow", value: $model.project.screen.shadow, range: 0...1)
-                SliderRow(title: "Outline", value: Binding(get: { model.project.screen.border ?? 0 },
-                                                            set: { model.project.screen.border = $0 }), range: 0...1)
             }
+            outlineSection
             Section("Crop") {
                 HStack {
                     Button(model.project.screen.crop == nil ? "Crop Screen…" : "Edit Crop…") {
@@ -532,18 +605,20 @@ struct InspectorView: View {
             Section("Recorded audio") {
                 if model.hasMic {
                     SliderRow(title: "Microphone", value: $model.project.audio.micVolume, range: 0...1.5)
-                    HStack(spacing: 8) {
-                        Toggle("Clean up voice", isOn: Binding(
-                            get: { model.project.audio.voiceCleanup == true },
-                            set: { model.setVoiceCleanup($0) }))
-                            .disabled(model.isCleaningVoice)
+                    HStack(spacing: 6) {
                         if model.isCleaningVoice {
                             ProgressView().controlSize(.small)
-                            Text("Cleaning…").font(.caption).foregroundStyle(.secondary)
+                            Text("Cleaning up your voice…").font(.callout).foregroundStyle(.secondary)
+                        } else if model.cleanupError == nil {
+                            Image(systemName: "waveform.badge.checkmark").foregroundStyle(Color.brand)
+                            Text("Voice clean-up is on").font(.callout)
                         }
                     }
-                    Text("Removes background noise and hum from your microphone and evens out the volume.")
+                    Text("Background noise and hum are removed from your microphone and the volume is evened out, automatically for every video.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let error = model.cleanupError {
+                        Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 if model.hasSystemAudio { SliderRow(title: "System", value: $model.project.audio.systemVolume, range: 0...1.5) }
                 if !model.hasMic && !model.hasSystemAudio {
@@ -676,24 +751,19 @@ struct InspectorView: View {
                     Text("Lower the box colour's opacity to zero for text with no box.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                Section("Text") {
-                    ForEach($model.project.captions) { $caption in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Button(timeString(caption.start)) { model.seek(model.timeMap.output(caption.start) + 0.01) }
-                                .buttonStyle(.plain)
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                                .frame(width: 34, alignment: .leading)
-                            TextField("", text: $caption.text, axis: .vertical)
-                                .textFieldStyle(.plain)
-                                .font(.callout)
-                            Button { model.project.captions.removeAll { $0.id == caption.id } } label: {
-                                Image(systemName: "xmark")
-                            }
-                            .buttonStyle(.plain).font(.caption2).foregroundStyle(.tertiary)
-                        }
-                        .padding(.vertical, 2)
-                    }
+                Section("Text (\(model.project.captions.count) lines)") {
+                    // Its own view, so playback ticks and other edits don't rebuild hundreds of
+                    // text fields, and rows are only made as they scroll into view.
+                    CaptionList(
+                        captions: model.project.captions,
+                        onSeek: { source in model.seek(model.timeMap.output(source) + 0.01) },
+                        onCommit: { id, text in
+                            guard let i = model.project.captions.firstIndex(where: { $0.id == id }),
+                                  model.project.captions[i].text != text else { return }
+                            model.project.captions[i].text = text
+                        },
+                        onDelete: { id in model.project.captions.removeAll { $0.id == id } })
+                    .equatable()
                     Button("Export .srt…") { model.exportSRT() }
                         .padding(.top, 4)
                 }
@@ -870,5 +940,81 @@ private struct EmptyNote: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
+    }
+}
+
+
+// MARK: - Caption list
+
+/// The editable list of caption lines. Rows are lazy and each keeps its own draft text, so
+/// typing doesn't touch the project (and re-render the editor) until the edit is finished.
+private struct CaptionList: View, Equatable {
+    let captions: [CaptionSegment]
+    /// Takes a time on the raw recording; reads the current timeline when called.
+    let onSeek: (Double) -> Void
+    let onCommit: (UUID, String) -> Void
+    let onDelete: (UUID) -> Void
+
+    // The closures only reach the model when called, so comparing the captions is enough.
+    static func == (a: Self, b: Self) -> Bool { a.captions == b.captions }
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(captions) { caption in
+                CaptionRow(caption: caption,
+                           onSeek: { onSeek(caption.start) },
+                           onCommit: { onCommit(caption.id, $0) },
+                           onDelete: { onDelete(caption.id) })
+                    .equatable()
+            }
+        }
+    }
+}
+
+private struct CaptionRow: View, Equatable {
+    let caption: CaptionSegment
+    let onSeek: () -> Void
+    let onCommit: (String) -> Void
+    let onDelete: () -> Void
+
+    @State private var draft: String
+    @FocusState private var focused: Bool
+
+    init(caption: CaptionSegment, onSeek: @escaping () -> Void, onCommit: @escaping (String) -> Void, onDelete: @escaping () -> Void) {
+        self.caption = caption
+        self.onSeek = onSeek
+        self.onCommit = onCommit
+        self.onDelete = onDelete
+        _draft = State(initialValue: caption.text)
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.caption == b.caption }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Button(timeString(caption.start), action: onSeek)
+                .buttonStyle(.plain)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 34, alignment: .leading)
+            TextField("", text: $draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.callout)
+                .focused($focused)
+                .onSubmit { onCommit(draft) }
+                .onChange(of: focused) { _, isFocused in if !isFocused { onCommit(draft) } }
+            Button(action: onDelete) { Image(systemName: "xmark") }
+                .buttonStyle(.plain).font(.caption2).foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 3)
+        .onChange(of: caption.text) { _, text in if !focused { draft = text } }
+        // Also save shortly after typing stops, so an edit is never lost if the editor is
+        // closed or exported while the field still has focus. Restarts on every keystroke.
+        .task(id: draft) {
+            guard draft != caption.text else { return }
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            guard !Task.isCancelled else { return }
+            onCommit(draft)
+        }
     }
 }
