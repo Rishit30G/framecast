@@ -36,6 +36,18 @@ The version must use the form `major.minor.patch`, and it must be higher than th
 script refuses anything else, because the app only offers versions that are higher than its own.
 Use a patch bump (0.2.1) for fixes and a minor bump (0.3.0) for new features.
 
+## Keep the signing certificate safe
+
+Since 0.2.0, releases are signed with the **Framecast Local Signing** certificate in your
+keychain. macOS remembers screen, camera and microphone permissions by that certificate, so
+updates keep them. Builds with a different signature make every user grant permissions again.
+(This happened once going from 0.1.0, which had a throwaway signature, to 0.2.0.)
+
+- `scripts/release.sh` refuses to publish a build that isn't signed with it.
+- **Back it up:** in Keychain Access, find "Framecast Local Signing" under My Certificates,
+  right-click › Export, and save the .p12 with a password somewhere safe. On a new Mac,
+  double-click the .p12 to import it before releasing.
+
 ## Recommended next step: notarize, then add automatic updates
 
 Today the app is signed ad hoc (no Apple certificate). Two things follow from that:

@@ -39,6 +39,8 @@ PY
 # 1. Version: the short string people see, and a build number that always goes up.
 PLIST_BACKUP=$(mktemp -t framecast-plist)
 cp "$PLIST" "$PLIST_BACKUP"
+# Put the version back if anything stops the script before the release commit.
+trap '[ -f "$PLIST_BACKUP" ] && cp "$PLIST_BACKUP" "$PLIST" && rm -f "$PLIST_BACKUP"' EXIT
 BUILD=$(( $(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST") + 1 ))
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD" "$PLIST"
@@ -47,6 +49,17 @@ echo "Version $CURRENT -> $VERSION (build $BUILD)"
 # 2. Build and sign.
 ./build.sh
 APP=build/Framecast.app
+# macOS remembers screen / camera / mic permissions by the app's signing identity. A build
+# with a throwaway (ad-hoc) signature makes every user's Mac ask for them all over again,
+# so only publish builds signed with the stable local certificate or a Developer ID.
+AUTHORITY=$(codesign -dv --verbose=2 "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -1)
+if [ -n "${FRAMECAST_SIGN_IDENTITY:-}" ] && [[ "$FRAMECAST_SIGN_IDENTITY" == Developer\ ID* ]]; then :
+elif [ "$AUTHORITY" != "Framecast Local Signing" ]; then
+    echo "Refusing to release: the app is signed by '${AUTHORITY:-ad-hoc}', not 'Framecast Local Signing'."
+    echo "Releases must all use the same certificate or users lose their permissions on update."
+    echo "Build on the Mac that has the certificate, or import it (Keychain Access > File > Import)."
+    exit 1
+fi
 if [ -n "${FRAMECAST_SIGN_IDENTITY:-}" ] && [[ "$FRAMECAST_SIGN_IDENTITY" == Developer\ ID* ]]; then
     codesign --force --options runtime --timestamp --entitlements Resources/Framecast.entitlements \
         --sign "$FRAMECAST_SIGN_IDENTITY" \
